@@ -5,20 +5,13 @@ ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 ANDROID_NDK="${ANDROID_NDK:-$ANDROID_HOME/ndk/27.1.12297006}"
 BUILD_TOOLS_VERSION=34.0.0
 API_LEVEL=34
-ABI=x86_64
+
+ABIS=("x86_64" "arm64-v8a")
 
 export ANDROID_HOME ANDROID_NDK
 
-TOOLCHAIN="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64"
-CC="$TOOLCHAIN/bin/${ABI}-linux-android${API_LEVEL}-clang"
-export CC
-
 ROOT_DIR="$(pwd)"
 JNI_DIR="$ROOT_DIR/jni"
-GO_OUT_DIR="$ROOT_DIR/go/build/$ABI"
-JNI_BUILD_DIR="$JNI_DIR/build"
-APK_LIB_DIR="$ROOT_DIR/lib/$ABI"
-NDK_LIB_DIR="$ROOT_DIR/libs/$ABI"
 BUILD_TOOLS="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
 
 for bin in "$ANDROID_NDK/ndk-build" "$BUILD_TOOLS/aapt" "$BUILD_TOOLS/zipalign" "$BUILD_TOOLS/apksigner" adb; do
@@ -28,40 +21,52 @@ for bin in "$ANDROID_NDK/ndk-build" "$BUILD_TOOLS/aapt" "$BUILD_TOOLS/zipalign" 
     fi
 done
 
-if [ ! -f "$GO_OUT_DIR/libgo.so" ]; then
-    echo "Go library not found: $GO_OUT_DIR/libgo.so"
-    exit 1
-fi
+echo "Staging Go artifacts for multiple architectures..."
+for ABI in "${ABIS[@]}"; do
+    GO_OUT_DIR="$ROOT_DIR/go/build/$ABI"
+    JNI_ABI_DIR="$JNI_DIR/build/$ABI" 
 
-mkdir -p "$JNI_BUILD_DIR"
+    if [ ! -f "$GO_OUT_DIR/libgo.so" ]; then
+        echo "Error: Go library not found for $ABI at $GO_OUT_DIR/libgo.so"
+        echo "Did you compile Go for $ABI?"
+        exit 1
+    fi
 
-cp "$GO_OUT_DIR/libgo.so" "$JNI_BUILD_DIR/"
-cp "$GO_OUT_DIR/libgo.h"  "$JNI_BUILD_DIR/"
+    mkdir -p "$JNI_ABI_DIR"
+    cp "$GO_OUT_DIR/libgo.so" "$JNI_ABI_DIR/"
+    
+    cp "$GO_OUT_DIR/libgo.h" "$JNI_DIR/"
+done
 
-echo "Copied Go artifacts to JNI build directory"
-
-echo "Running ndk-build"
+echo "Running ndk-build..."
 "$ANDROID_NDK/ndk-build"
 
-mkdir -p "$APK_LIB_DIR"
-
-cp "$NDK_LIB_DIR/libmain.so" "$APK_LIB_DIR/"
-cp "$NDK_LIB_DIR/libgo.so"   "$APK_LIB_DIR/"
-
-echo "Native libraries staged for APK"
-
+echo "Packaging resources..."
 "$BUILD_TOOLS/aapt" package -f -m \
     -F app.unaligned.apk \
     -M AndroidManifest.xml \
     -S res \
     -I "$ANDROID_HOME/platforms/android-$API_LEVEL/android.jar"
 
-"$BUILD_TOOLS/aapt" add app.unaligned.apk "lib/$ABI/libmain.so"
-"$BUILD_TOOLS/aapt" add app.unaligned.apk "lib/$ABI/libgo.so"
+echo "Adding native libraries to APK..."
+for ABI in "${ABIS[@]}"; do
+    APK_LIB_DIR="$ROOT_DIR/lib/$ABI"
+    NDK_LIB_DIR="$ROOT_DIR/libs/$ABI"
 
+    mkdir -p "$APK_LIB_DIR"
+
+    cp "$NDK_LIB_DIR/libmain.so" "$APK_LIB_DIR/"
+    cp "$NDK_LIB_DIR/libgo.so"   "$APK_LIB_DIR/"
+
+    "$BUILD_TOOLS/aapt" add app.unaligned.apk "lib/$ABI/libmain.so"
+    "$BUILD_TOOLS/aapt" add app.unaligned.apk "lib/$ABI/libgo.so"
+done
+
+echo "Zipaligning APK..."
 "$BUILD_TOOLS/zipalign" -f 4 app.unaligned.apk app.apk
 
 if [ ! -f debug.keystore ]; then
+    echo "Generating debug keystore..."
     keytool -genkey -v \
         -keystore debug.keystore \
         -storepass android \
@@ -72,14 +77,20 @@ if [ ! -f debug.keystore ]; then
         -dname "CN=Android Debug,O=Android,C=US"
 fi
 
+echo "Signing APK..."
 "$BUILD_TOOLS/apksigner" sign \
     --ks debug.keystore \
     --ks-pass pass:android \
     app.apk
 
+echo "====================================="
+for ABI in "${ABIS[@]}"; do
+    echo "Dependencies for $ABI:"
+    readelf -d "$ROOT_DIR/libs/$ABI/libmain.so" | grep NEEDED || true
+    echo "-------------------------------------"
+done
+
+echo "Installing to device/emulator..."
 adb install -r app.apk
 
-echo "Shared library dependencies:"
-readelf -d "$NDK_LIB_DIR/libmain.so" | grep NEEDED || true
-
-echo "Build and install complete"
+echo "Android build and install complete!"

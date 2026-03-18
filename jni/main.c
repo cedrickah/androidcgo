@@ -1,6 +1,6 @@
 #include <android_native_app_glue.h>
 #include <android/log.h>
-#include "build/libgo.h"
+#include "libgo.h"
 
 #define LOG_TAG "NativeC"
 #define LOGI(...) ((void)__android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__))

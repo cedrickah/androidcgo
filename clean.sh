@@ -13,18 +13,12 @@ else
     echo "Skipping ndk-build clean"
 fi
 
-# -------------------------------
-# Remove APKs safely
-# -------------------------------
 shopt -s nullglob
 for apk in *.apk; do
     rm -f "$apk"
     echo "Removed $apk"
 done
 
-# -------------------------------
-# Remove build artifacts
-# -------------------------------
 CLEAN_DIRS=(
     go/build
     jni/build
@@ -40,12 +34,10 @@ for dir in "${CLEAN_DIRS[@]}"; do
     fi
 done
 
-# -------------------------------
-# Remove generated files
-# -------------------------------
 CLEAN_FILES=(
     app.apk.idsig
     debug.keystore
+    jni/libgo.h
 )
 
 for file in "${CLEAN_FILES[@]}"; do
